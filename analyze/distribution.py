@@ -13,7 +13,7 @@ from .extraction import FeatureBundle
 @dataclass
 class LayerDistribution:
     layer: int
-    explained_variance_2d: float
+    explained_variance_1d: float
     separation_score: float | None
 
 
@@ -27,8 +27,8 @@ class DistributionAnalysisResult:
         ranked = sorted(
             self.layer_results,
             key=lambda item: (
-                item.separation_score if item.separation_score is not None else -1.0,
-                item.explained_variance_2d,
+                item.explained_variance_1d,
+                item.separation_score if item.separation_score is not None else float("-inf"),
             ),
             reverse=True,
         )
@@ -36,13 +36,13 @@ class DistributionAnalysisResult:
 
     def save_csv(self, output_path: str | Path) -> None:
         with Path(output_path).open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=["layer", "explained_variance_2d", "separation_score"])
+            writer = csv.DictWriter(handle, fieldnames=["layer", "explained_variance_1d", "separation_score"])
             writer.writeheader()
             for item in self.layer_results:
                 writer.writerow(
                     {
                         "layer": item.layer,
-                        "explained_variance_2d": item.explained_variance_2d,
+                        "explained_variance_1d": item.explained_variance_1d,
                         "separation_score": item.separation_score,
                     }
                 )
@@ -64,18 +64,21 @@ class DistributionAnalyzer:
 
             separation_score = None
             if labels is not None:
-                positive = projection[labels == 1]
-                negative = projection[labels == 0]
+                pc1 = projection[:, 0]
+                positive = pc1[labels == 1]
+                negative = pc1[labels == 0]
                 if len(positive) > 0 and len(negative) > 0:
-                    positive_center = np.mean(positive, axis=0)
-                    negative_center = np.mean(negative, axis=0)
-                    # 这里只给一个简单分数：两类中心点在 2D PCA 平面里的距离。
-                    separation_score = float(np.linalg.norm(positive_center - negative_center))
+                    # 使用 PC1 上的标准化均值差，减少尺度差异对分数稳定性的影响。
+                    mean_gap = float(np.mean(positive) - np.mean(negative))
+                    var_positive = float(np.var(positive, ddof=1)) if len(positive) > 1 else 0.0
+                    var_negative = float(np.var(negative, ddof=1)) if len(negative) > 1 else 0.0
+                    pooled_std = float(np.sqrt((var_positive + var_negative) / 2.0))
+                    separation_score = float(abs(mean_gap) / (pooled_std + 1e-8))
 
             layer_results.append(
                 LayerDistribution(
                     layer=layer,
-                    explained_variance_2d=float(np.sum(pca.explained_variance_ratio_[:2])),
+                    explained_variance_1d=float(pca.explained_variance_ratio_[0]),
                     separation_score=separation_score,
                 )
             )

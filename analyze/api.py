@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .config import AnalyzerConfig
 from .distribution import DistributionAnalysisResult, DistributionAnalyzer
 from .evaluation import LayerEvaluationResult, LayerEvaluator
 from .extraction import FeatureBundle, HiddenStateFeatureExtractor
-from .posthoc import PromptProjectionResult, SubspaceInspector
+from .posthoc import PromptProjectionResult, PromptTokenTrajectoryResult, SubspaceInspector
 from .plotting import AnalysisPlotter
 
 
@@ -13,47 +14,75 @@ class RepresentationAnalyzer:
     def __init__(
         self,
         model_path: str,
-        env_file: str | Path | None = None,
-        output_dir: str | Path = "test/analyze/outputs",
+        output_dir: str | Path = "analyze/outputs",
+        cache_dir: str | Path | None = None,
         capture_mode: str = "generate",
-        last_k: int = 4,
         gpu_memory_utilization: float = 0.45,
         tensor_parallel_size: int = 1,
         trust_remote_code: bool = False,
+        token_selection=None,
+        capture_max_tokens: int = 1,
+        enable_steer_vector: bool = False,
+        max_steer_vectors: int = 8,
     ):
         self.output_dir = Path(output_dir)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else self.output_dir
         self.extractor = HiddenStateFeatureExtractor(
             model_path=model_path,
-            env_file=env_file,
-            output_dir=self.output_dir,
+            output_dir=self.cache_dir,
             capture_mode=capture_mode,
-            last_k=last_k,
             gpu_memory_utilization=gpu_memory_utilization,
             tensor_parallel_size=tensor_parallel_size,
             trust_remote_code=trust_remote_code,
+            token_selection=token_selection,
+            capture_max_tokens=capture_max_tokens,
+            enable_steer_vector=enable_steer_vector,
+            max_steer_vectors=max_steer_vectors,
         )
         self.distribution_analyzer = DistributionAnalyzer()
         self.layer_evaluator = LayerEvaluator()
         self.subspace_inspector = SubspaceInspector(self.extractor)
         self.plotter = AnalysisPlotter(self.output_dir)
 
+    def close(self) -> None:
+        self.extractor.close()
+
+    def __enter__(self) -> "RepresentationAnalyzer":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
     @classmethod
-    def from_env_file(
+    def from_config(
         cls,
-        env_file: str | Path,
-        **kwargs,
+        config: AnalyzerConfig | dict,
     ) -> "RepresentationAnalyzer":
-        extractor = HiddenStateFeatureExtractor.from_env_file(env_file, **kwargs)
+        resolved = AnalyzerConfig.from_dict(config) if isinstance(config, dict) else config
+        extractor = HiddenStateFeatureExtractor.from_config(resolved)
+        run_output_dir = resolved.resolve_run_output_dir()
         return cls(
             model_path=extractor.model_path,
-            env_file=env_file,
-            output_dir=extractor.output_dir,
+            output_dir=run_output_dir,
+            cache_dir=extractor.output_dir,
             capture_mode=extractor.capture_mode,
-            last_k=extractor.last_k,
             gpu_memory_utilization=extractor.gpu_memory_utilization,
             tensor_parallel_size=extractor.tensor_parallel_size,
             trust_remote_code=extractor.trust_remote_code,
+            token_selection=extractor.token_selection,
+            capture_max_tokens=extractor.capture_max_tokens,
+            enable_steer_vector=extractor.enable_steer_vector,
+            max_steer_vectors=extractor.max_steer_vectors,
         )
+
+    @classmethod
+    def from_config_file(cls, path: str | Path) -> "RepresentationAnalyzer":
+        return cls.from_config(AnalyzerConfig.from_file(path))
+
+    @classmethod
+    def from_env(cls, **kwargs) -> "RepresentationAnalyzer":
+        return cls.from_config(AnalyzerConfig.from_env(**kwargs))
 
     def load_binary_dataset(self, data_path: str | Path, name: str | None = None):
         return self.extractor.load_binary_dataset(data_path, name=name)
@@ -98,6 +127,7 @@ class RepresentationAnalyzer:
         dataset_name: str = "prompt_projection",
         save_plots: bool = True,
         force_recapture: bool = True,
+        output_prefix: str | None = None,
     ) -> PromptProjectionResult:
         result = self.subspace_inspector.inspect_prompts(
             evaluation_result=evaluation_result,
@@ -106,7 +136,45 @@ class RepresentationAnalyzer:
             layer=layer,
             dataset_name=dataset_name,
             force_recapture=force_recapture,
+            output_prefix=output_prefix,
         )
         if save_plots:
             self.plotter.plot_prompt_projection(result)
+        result.save_csv(
+            self.output_dir / f"{result.output_prefix or 'prompt_projection'}_data.csv",
+        )
+        return result
+
+    def inspect_prompt_token_trajectory(
+        self,
+        evaluation_result: LayerEvaluationResult,
+        prompts: str | list[str],
+        method: str | None = None,
+        layer: int | None = None,
+        max_tokens: int = 64,
+        steer_scales: list[float] | None = None,
+        scales: list[float] | None = None,
+        steer_vector_path: str | None = None,
+        target_layers: list[int] | None = None,
+        prefill_trigger_positions: list[int] | None = None,
+        save_plots: bool = True,
+        output_prefix: str | None = None,
+    ) -> PromptTokenTrajectoryResult:
+        result = self.subspace_inspector.inspect_prompt_token_trajectory(
+            evaluation_result=evaluation_result,
+            prompts=prompts,
+            method=method,
+            layer=layer,
+            max_tokens=max_tokens,
+            steer_scales=steer_scales if steer_scales is not None else scales,
+            steer_vector_path=steer_vector_path,
+            target_layers=target_layers,
+            prefill_trigger_positions=prefill_trigger_positions,
+            output_prefix=output_prefix,
+        )
+        if save_plots:
+            self.plotter.plot_prompt_token_trajectory(result)
+        result.save_csv(
+            self.output_dir / f"{result.output_prefix or 'prompt_token_trajectory'}_data.csv",
+        )
         return result

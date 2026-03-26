@@ -91,6 +91,11 @@ class HiddenStatesCaptureGenerate:
             
             # Step 2: Run generation (只生成max_tokens个token来触发forward)
             from vllm import SamplingParams
+
+            llm_generate_kwargs = {}
+            for key in ["steer_vector_request", "lora_request", "priority", "use_tqdm"]:
+                if key in generate_kwargs:
+                    llm_generate_kwargs[key] = generate_kwargs.pop(key)
             
             # 准备sampling params
             sampling_params_kwargs = {
@@ -105,7 +110,7 @@ class HiddenStatesCaptureGenerate:
             sampling_params = SamplingParams(**sampling_params_kwargs)
             
             # 生成 - prompts可以是List[str]或List[Dict]（多模态）
-            outputs = llm.generate(prompts, sampling_params)
+            outputs = llm.generate(prompts, sampling_params, **llm_generate_kwargs)
             
             # Step 3: Get captured hidden states via RPC
             all_hidden_states = self._get_captured_states(llm)
@@ -345,4 +350,3 @@ def get_all_hidden_states_generate(
     return capture.get_all_hidden_states_generate(
         llm, prompts, max_tokens, split_by_samples, **generate_kwargs
     )
-

@@ -1,9 +1,0 @@
-{
-  "model_path": "/home/changzhenxuan/.cache/modelscope/hub/models/Qwen/Qwen2___5-1___5B-Instruct",
-  "data_path": "/home/nas511/changzhenxuan/EasySteer/test/cast/data.json",
-  "capture_mode": "generate",
-  "token_pos": "last",
-  "n_pairs": 8,
-  "n_layers": 28,
-  "hidden_dim": 1536
-}

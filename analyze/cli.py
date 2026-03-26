@@ -4,14 +4,16 @@ import argparse
 import json
 from pathlib import Path
 from dotenv import load_dotenv
-load_dotenv()
+
+from .config import AnalyzerConfig
 from .api import RepresentationAnalyzer
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Simple CLI for test/analyze.")
+    parser = argparse.ArgumentParser(description="Simple CLI for analyze.")
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[1] / ".env")
-    parser.add_argument("--data-path", type=Path, default=Path(__file__).resolve().parents[1] / "cast" / "data.json")
+    parser.add_argument("--data-path", type=Path, default=Path(__file__).resolve().parents[1] / "dataset" / "cast" / "data.json")
     parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parent / "outputs")
     parser.add_argument("--max-pairs", type=int, default=None)
     parser.add_argument("--force-recapture", action="store_true")
@@ -20,7 +22,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    analyzer = RepresentationAnalyzer.from_env_file(args.env_file, output_dir=args.output_dir)
+    if args.env_file.exists():
+        load_dotenv(args.env_file)
+
+    config = AnalyzerConfig.from_file(args.config) if args.config is not None else AnalyzerConfig.from_env()
+    config.output_dir = str(args.output_dir)
+    analyzer = RepresentationAnalyzer.from_config(config)
     dataset = analyzer.load_binary_dataset(args.data_path)
 
     if args.max_pairs is not None:

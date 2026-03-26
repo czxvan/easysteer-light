@@ -63,14 +63,18 @@ class DataLoader:
         formatted = []
         for item in data_list:
             if isinstance(item, str):
-                msgs = [{"role": "user", "content": item}]
+                msgs = [
+                    {"role": "system", "content": ""},
+                    {"role": "user", "content": item}
+                ]
                 text = self.tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
             elif isinstance(item, dict):
                 msgs = [
-                    {"role": "user", "content": item["user"]},
-                    {"role": "assistant", "content": item["assistant"]},
+                    {"role": "system", "content": ""},
+                    {"role": "user", "content": item["user"]}
                 ]
-                text = self.tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)
+                text = self.tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+                text += item["assistant"]
             else:
                 raise ValueError(f"Unsupported dataset item: {item}")
             formatted.append(text)
